@@ -17,53 +17,49 @@ rebalancing: shift the tap ratios, hold the magnitude, recover the detail withou
 the model. It also adds named presets, hardened parsing and full type hints. The original
 node's behaviour is still available with renormalize=False, multiplier=4.0.
 
+The arithmetic itself lives in `krea2_conditioning_math.py`, shared with the Forge Neo
+extension in `scripts/` — see FORGE-NEO.md. This module is the ComfyUI front end: it walks
+the CONDITIONING structure and reshapes the flat (B, seq, N*D) tensor into the
+layer-axis-exposed form the shared code works in.
+
 Copyright 2026 Hu White. Licensed under the Apache License, Version 2.0.
 """
 from __future__ import annotations
 
-from typing import List, Optional, Sequence
+from typing import Optional, Sequence
 
 import torch
 
-# ---------------------------------------------------------------------------
-# Preset per-layer weight profiles (12 taps, matching Krea 2's Qwen3-VL stack).
-# Tap order matches the model's layer aggregation (shallow -> deep).
-# ---------------------------------------------------------------------------
-PRESET_WEIGHTS: dict = {
-    # The classic nova452 profile: gentle on shallow taps, strong boost on deep taps.
-    "balanced": [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 2.5, 5.0, 1.1, 4.0, 1.0],
-    # Maximum fine-detail adherence — pushes the deepest taps harder.
-    "detail": [0.8, 0.8, 0.9, 0.9, 1.0, 1.0, 1.2, 3.0, 6.0, 1.5, 5.0, 1.2],
-    # A light touch for when the base model only needs a small nudge.
-    "subtle": [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.5, 2.0, 1.0, 1.5, 1.0],
-    # No per-layer change — pair with multiplier > 1 for a clean global conditioning boost.
-    "uniform": [1.0] * 12,
-}
+try:
+    from .krea2_conditioning_math import (
+        PRESET_NAMES,
+        PRESET_WEIGHTS,
+        parse_weights,
+        rebalance_layer_axis,
+        resolve_weights,
+        rms_per_batch,
+    )
+except ImportError:  # imported outside a package context (e.g. by pytest collection)
+    from krea2_conditioning_math import (  # type: ignore[no-redef]
+        PRESET_NAMES,
+        PRESET_WEIGHTS,
+        parse_weights,
+        rebalance_layer_axis,
+        resolve_weights,
+        rms_per_batch,
+    )
 
-PRESET_NAMES = ["balanced", "detail", "subtle", "uniform", "custom"]
+#   re-exported so `from nodes import ...` keeps working for anything that used to import
+#   these from here; the definitions moved, the names did not
+_rms = rms_per_batch
 
-
-def parse_weights(text: str) -> List[float]:
-    """Parse a comma/semicolon-separated weight string into a list of floats.
-
-    Raises ValueError on unparseable input or fewer than 2 values. Tap-count alignment
-    against the actual conditioning tensor is handled gracefully downstream.
-    """
-    if text is None:
-        raise ValueError("per_layer_weights is empty.")
-    parts = [p.strip() for p in str(text).replace(";", ",").split(",") if p.strip() != ""]
-    try:
-        vals = [float(p) for p in parts]
-    except ValueError as exc:
-        raise ValueError(f"per_layer_weights has a non-numeric entry: {exc}") from exc
-    if len(vals) < 2:
-        raise ValueError("per_layer_weights needs at least 2 values.")
-    return vals
-
-
-def _rms(t: torch.Tensor) -> torch.Tensor:
-    """Root-mean-square over every dim except the batch (dim 0). Returns shape (B,)."""
-    return t.pow(2).mean(dim=tuple(range(1, t.dim()))).sqrt()
+__all__ = [
+    "ConditioningKrea2Rebalance",
+    "PRESET_WEIGHTS",
+    "PRESET_NAMES",
+    "parse_weights",
+    "scale_conditioning",
+]
 
 
 def _scale_cond_tensor(
@@ -75,10 +71,8 @@ def _scale_cond_tensor(
     """Scale a conditioning tensor with optional per-layer weighting and RMS renormalisation.
 
     The tensor arrives as (B, seq, N*D) — N taps flattened into the feature dim. When
-    per_layer_weights is given we reshape to (B, seq, N, D), apply a per-tap gain, flatten
-    back, and (optionally) renormalise so the output RMS matches the input RMS — letting you
-    rebalance the *ratios* between taps without inflating the overall conditioning magnitude.
-    A final global multiplier is always applied. If the feature dim isn't divisible by N (not a
+    per_layer_weights is given we reshape to (B, seq, N, D), hand it to the shared
+    `rebalance_layer_axis`, and flatten back. If the feature dim isn't divisible by N (not a
     stacked-tap tensor), it falls back to a uniform scale so the node never breaks a graph.
     """
     if per_layer_weights is None or len(per_layer_weights) <= 1:
@@ -89,19 +83,9 @@ def _scale_cond_tensor(
     if flat % n_layers != 0:
         return t * multiplier
 
-    orig_dtype = t.dtype
-    ref_rms = _rms(t.float()) if renormalize else None
-    t = t.float()
-    t = t.view(*t.shape[:-1], n_layers, flat // n_layers)
-    gains = torch.tensor(list(per_layer_weights), dtype=t.dtype, device=t.device)
-    t = t * gains.view(*([1] * (t.dim() - 2)), n_layers, 1)
-    t = t.view(*t.shape[:-2], flat)
-
-    if renormalize and ref_rms is not None:
-        new_rms = _rms(t).clamp_min(1e-8)
-        t = t * (ref_rms / new_rms).view(-1, *([1] * (t.dim() - 1)))
-
-    return t.to(orig_dtype) * multiplier
+    staged = t.reshape(*t.shape[:-1], n_layers, flat // n_layers)
+    out = rebalance_layer_axis(staged, per_layer_weights, multiplier, renormalize)
+    return out.reshape(*t.shape[:-1], flat)
 
 
 def scale_conditioning(
@@ -202,8 +186,5 @@ class ConditioningKrea2Rebalance:
         multiplier: float = 1.0,
         renormalize: bool = True,
     ):
-        if preset == "custom":
-            weights = parse_weights(per_layer_weights)
-        else:
-            weights = PRESET_WEIGHTS.get(preset, PRESET_WEIGHTS["balanced"])
+        weights = resolve_weights(preset, per_layer_weights)
         return (scale_conditioning(conditioning, multiplier, weights, renormalize),)

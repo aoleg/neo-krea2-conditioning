@@ -1,13 +1,16 @@
-# 🎛️ ComfyUI Krea 2 Conditioning Control
+# 🎛️ Krea 2 Conditioning Control
 
 **Quality-preserving per-layer conditioning control for Krea 2 — rebalance the 12 Qwen3-VL taps without the artifacts and likeness drift the ×4 default introduces.**
 
 ![Python](https://img.shields.io/badge/python-3.10+-blue.svg)
 ![License](https://img.shields.io/badge/license-Apache--2.0-green.svg)
 ![ComfyUI](https://img.shields.io/badge/ComfyUI-custom%20node-7b3fce.svg)
+![Forge Neo](https://img.shields.io/badge/Forge%20Neo-extension-2f9e44.svg)
 ![Krea 2](https://img.shields.io/badge/Krea%202-Raw%20%7C%20Turbo-fa8c16.svg)
 
-A single, fast ComfyUI node that gives you direct control over the multi-layer text conditioning Krea 2 feeds to its denoiser — and does it **without the quality collapse the original "rebalance" approach can cause when pushed.**
+A single, fast control that gives you direct access to the multi-layer text conditioning Krea 2 feeds to its denoiser — and does it **without the quality collapse the original "rebalance" approach can cause when pushed.**
+
+**One repository, two front ends.** Clone it into `ComfyUI/custom_nodes/` and you get the node; clone it into `sd-webui-forge-classic/extensions/` and you get the Forge Neo extension. Both act on the same tensor at the same point in the pipeline and share their arithmetic verbatim ([`krea2_conditioning_math.py`](krea2_conditioning_math.py)) — a test asserts the two produce identical output. Forge specifics live in **[FORGE-NEO.md](FORGE-NEO.md)**; everything below applies to both unless it says otherwise.
 
 > Forked from — and crediting — [`nova452/ComfyUI-ConditioningKrea2Rebalance`](https://github.com/nova452/ComfyUI-ConditioningKrea2Rebalance) (Apache-2.0), which introduced the per-layer-weighting idea. This fork fixes its main flaw (below), adds presets, and hardens the engineering.
 
@@ -61,8 +64,11 @@ This node **intervenes upstream of all three stages**: it reshapes the packed te
 - **🧱 Structure-safe** — recurses the ComfyUI CONDITIONING structure; masks, pooled outputs, and arbitrary payloads pass through unchanged.
 - **🔢 Tap-agnostic** — defaults target Krea 2's 12 taps, but the math generalises to any multi-layer-tap conditioning.
 - **⚡ Zero dependencies** — pure PyTorch, nothing extra to install.
+- **🔁 Two front ends, one implementation** — ComfyUI node and Forge Neo extension from the same clone, sharing their arithmetic and tested to agree numerically.
 
 ## Install
+
+### ComfyUI
 
 **ComfyUI Manager** — search `Krea 2 Conditioning` → Install.
 
@@ -72,6 +78,18 @@ cd ComfyUI/custom_nodes
 git clone https://github.com/huwhitememes/comfyui-krea2-conditioning.git
 # restart ComfyUI
 ```
+
+### Forge Neo (`sd-webui-forge-classic`)
+
+```bash
+cd sd-webui-forge-classic/extensions
+git clone https://github.com/aoleg/neo-krea2-conditioning.git
+# restart Forge
+```
+
+An accordion labelled **Krea 2 Conditioning** appears on txt2img and img2img with the same
+controls as the node. See **[FORGE-NEO.md](FORGE-NEO.md)** for where the hook sits, what
+differs from the node, and how it interacts with the other Krea 2 extensions.
 
 ## Node — `🎛️ Krea 2 Conditioning Control`
 
@@ -99,7 +117,8 @@ git clone https://github.com/huwhitememes/comfyui-krea2-conditioning.git
 - **Want it louder?** Raise `multiplier` — but expect artifacts/likeliness drift past ~2–3×.
 - **Cleanest A/B against the un-rebalanced conditioning:** `multiplier = 1.0`, `renormalize = true`.
 - **Reproduce the original node exactly:** `renormalize = false`, `multiplier = 4.0`.
-- Drop the node between your `CLIPTextEncode` (or Krea 2 text encode) and the sampler.
+- Drop the node between your `CLIPTextEncode` (or Krea 2 text encode) and the sampler. On Forge Neo there is nothing to wire — tick the accordion.
+- **On Forge Neo the multiplier tops out at 4.0**, not ±1000. That is a slider range, not a change in the maths; 4.0 is kept reachable because it is the legacy setting above.
 
 ## vs the original Rebalance node
 
@@ -115,7 +134,9 @@ Full credit to **nova452** for the per-layer-weighting technique.
 ## Compatibility
 
 - **Krea 2** (Raw / Turbo) — primary target.
-- Generalises to any diffusion model that conditions on a flattened multi-layer hidden-state stack; just match the weight count to the tap count.
+- **ComfyUI** — as a custom node, anywhere a `CONDITIONING` link goes.
+- **Forge Neo** (`sd-webui-forge-classic`, neo branch) — as an extension; see [FORGE-NEO.md](FORGE-NEO.md).
+- Generalises to any diffusion model that conditions on a multi-layer hidden-state stack; just match the weight count to the tap count.
 
 ## Related work
 
