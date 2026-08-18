@@ -61,11 +61,19 @@ from __future__ import annotations
 import importlib.util
 import math
 import sys
+import types
 from pathlib import Path
 from typing import Any, Sequence
 
 import gradio as gr
 import torch
+
+_this_module = sys.modules.get(__name__)
+if _this_module is None:
+    _this_module = types.ModuleType(__name__)
+    sys.modules[__name__] = _this_module
+sys.modules.setdefault("neo_krea2_conditioning", _this_module)
+sys.modules.setdefault("neo_krea2_conditioning.py", _this_module)
 
 from modules import scripts
 from modules.processing import logger
@@ -160,6 +168,8 @@ def _restore_forward(module, original) -> None:
 
 
 def _rms_scalar(x: torch.Tensor) -> float:
+    if torch.compiler.is_compiling():
+        return 1.0
     xf = x.detach().float()
     return float(torch.sqrt(torch.mean(xf * xf)).item())
 
@@ -225,7 +235,7 @@ def _make_rebalanced_forward(original_forward, weights, multiplier, renormalize,
 
         rebalanced = core.rebalance_layer_axis(x, gains, multiplier, renormalize)
 
-        if debug and state["logged"] < MAX_DEBUG_LINES:
+        if debug and state["logged"] < MAX_DEBUG_LINES and not torch.compiler.is_compiling():
             state["logged"] += 1
             before, after = _rms_scalar(x), _rms_scalar(rebalanced)
             logger.info(
@@ -247,6 +257,8 @@ def _sigma_of(kwargs) -> float:
     there is no whole-schedule tensor at this layer and no step fraction to derive
     (`knowledge_krea2_enhancer.md` §4).  This is a label, not a schedule position.
     """
+    if torch.compiler.is_compiling():
+        return 1.0
     transformer_options = kwargs.get("c", {}).get("transformer_options", {})
     sigmas = transformer_options.get("sigmas")
     if sigmas is None:
