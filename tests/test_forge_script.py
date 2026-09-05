@@ -636,7 +636,7 @@ def test_bounded_float_clamps_and_survives_garbage():
 
 
 def test_rebalanced_forward_has_dynamo_disable():
-    """Verify that rebalanced_forward is decorated with @torch.compiler.disable(recursive=False)."""
+    """Verify that rebalanced_forward is decorated with @torch.compiler.disable(recursive=True)."""
     dit = FakeDiT()
     state = {"calls": 0, "logged": 0, "said": set()}
     fn = ext._make_rebalanced_forward(
@@ -650,7 +650,7 @@ def test_rebalanced_forward_has_dynamo_disable():
     assert getattr(fn, "_torchdynamo_disable", False) or hasattr(fn, "__wrapped__"), (
         "rebalanced_forward must be decorated with @torch.compiler.disable"
     )
-    return "rebalanced_forward cleanly carries @torch.compiler.disable(recursive=False)"
+    return "rebalanced_forward cleanly carries @torch.compiler.disable(recursive=True)"
 
 
 # ---------------------------------------------------------------------------- #

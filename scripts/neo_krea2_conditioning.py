@@ -211,7 +211,7 @@ def _make_rebalanced_forward(original_forward, weights, multiplier, renormalize,
     """
     gains = tuple(float(w) for w in weights)
 
-    @torch.compiler.disable(recursive=False)
+    @torch.compiler.disable(recursive=True)
     def rebalanced_forward(x, mask=None, transformer_options=None):
         transformer_options = transformer_options or {}
         state["calls"] += 1
