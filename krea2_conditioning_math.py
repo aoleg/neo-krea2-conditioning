@@ -71,7 +71,6 @@ def rms_per_batch(t: torch.Tensor) -> torch.Tensor:
     return t.pow(2).mean(dim=tuple(range(1, t.dim()))).sqrt()
 
 
-@torch.compiler.disable
 def rebalance_layer_axis(
     x: torch.Tensor,
     per_layer_weights: Sequence[float],
