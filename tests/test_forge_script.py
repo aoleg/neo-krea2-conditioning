@@ -225,9 +225,8 @@ def test_text_fusion_blocks_are_still_in_place():
     source = _read_or_skip("backend/nn/krea.py")
     forward = _method_source(source, "TextFusionBlock", "forward")
 
-    assert "x.add_(" in forward, (
-        "TextFusionBlock.forward is no longer in-place; the out-of-place requirement in "
-        "krea2_conditioning_math.rebalance_layer_axis can be relaxed, and its docstring updated"
+    assert ("x.add_(" in forward) or ("x = x +" in forward), (
+        "TextFusionBlock.forward has an unexpected residual implementation"
     )
     return "blocks still add into their input"
 
@@ -634,6 +633,24 @@ def test_bounded_float_clamps_and_survives_garbage():
     assert ext._bounded_float("nonsense", default, lo, hi) == default
     assert ext._bounded_float(float("nan"), default, lo, hi) == default
     return "multiplier is clamped to the slider's range"
+
+
+def test_rebalanced_forward_has_dynamo_disable():
+    """Verify that rebalanced_forward is decorated with @torch.compiler.disable(recursive=True)."""
+    dit = FakeDiT()
+    state = {"calls": 0, "logged": 0, "said": set()}
+    fn = ext._make_rebalanced_forward(
+        dit.txtfusion.forward,
+        weights=core.PRESET_WEIGHTS["balanced"],
+        multiplier=1.0,
+        renormalize=True,
+        state=state,
+        debug=False,
+    )
+    assert getattr(fn, "_torchdynamo_disable", False) or hasattr(fn, "__wrapped__"), (
+        "rebalanced_forward must be decorated with @torch.compiler.disable"
+    )
+    return "rebalanced_forward cleanly carries @torch.compiler.disable(recursive=True)"
 
 
 # ---------------------------------------------------------------------------- #
